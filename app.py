@@ -39,8 +39,29 @@ def hint(key):
     return f"dataset range [{lo}, {hi}]"
 
 
-def count(container, label, key, lo=0, **kw):
-    return container.number_input(label, min_value=lo, value=None, step=1, placeholder=hint(key), **kw)
+def field(container, label, key, **kw):
+    return container.number_input(label, value=None, step=1.0, format="%g", placeholder=hint(key), **kw)
+
+
+WHOLE = ["no_of_workers", "over_time", "incentive", "wip", "no_of_style_change", "idle_time", "idle_men"]
+
+
+def check(raw):
+    errors = []
+    t = raw["targeted_productivity"]
+    if not 0 <= t <= 1:
+        errors.append(f"targeted_productivity = {t:g}: must be between 0 and 1")
+    if raw["smv"] < 0:
+        errors.append(f"smv = {raw['smv']:g}: must not be negative")
+    for k in WHOLE:
+        v = raw[k]
+        if v != int(v):
+            errors.append(f"{k} = {v:g}: must be a whole number")
+        elif k == "no_of_workers" and v < 1:
+            errors.append(f"{k} = {v:g}: must be at least 1")
+        elif v < 0:
+            errors.append(f"{k} = {v:g}: must not be negative")
+    return errors
 
 
 st.subheader("Team and day")
@@ -53,25 +74,22 @@ quarter = c2.selectbox("Week of the month (quarter)", [1, 2, 3, 4, 5], index=Non
 st.subheader("Plan and workload")
 c3, c4 = st.columns(2)
 targeted = c3.number_input(
-    "Targeted productivity (plan, 0–1)", min_value=0.0, max_value=1.0, value=None, step=0.05,
-    format="%.2f", placeholder=hint("targeted_productivity"),
+    "Targeted productivity (plan, 0–1)", value=None, step=0.05, format="%g",
+    placeholder=hint("targeted_productivity"),
 )
-no_of_workers = count(c4, "Number of workers", "no_of_workers", lo=1)
-smv = c3.number_input(
-    "SMV (standard minutes per item)", min_value=0.0, value=None, step=0.5, format="%.2f",
-    placeholder=hint("smv"),
-)
-over_time = count(c4, "Overtime (minutes, whole team)", "over_time")
-incentive = count(c3, "Incentive (BDT)", "incentive")
-wip = count(
+no_of_workers = field(c4, "Number of workers", "no_of_workers")
+smv = c3.number_input("SMV (standard minutes per item)", value=None, step=0.5, format="%g", placeholder=hint("smv"))
+over_time = field(c4, "Overtime (minutes, whole team)", "over_time")
+incentive = field(c3, "Incentive (BDT)", "incentive")
+wip = field(
     c4, "Work in progress (unfinished items)", "wip",
     disabled=(department == "finishing"),
     help="Finishing has no work in progress, so it is set to 0 for finishing.",
 )
 c5, c6, c7 = st.columns(3)
-no_of_style_change = count(c5, "Style changes", "no_of_style_change")
-idle_time = count(c6, "Idle time (min)", "idle_time")
-idle_men = count(c7, "Idle workers", "idle_men")
+no_of_style_change = field(c5, "Style changes", "no_of_style_change")
+idle_time = field(c6, "Idle time (min)", "idle_time")
+idle_men = field(c7, "Idle workers", "idle_men")
 
 if st.button("Predict", type="primary"):
     raw = {
@@ -83,9 +101,14 @@ if st.button("Predict", type="primary"):
     if department == "finishing":
         raw["wip"] = 0
     missing = [k for k, v in raw.items() if v is None]
+    errors = [] if missing else check(raw)
     if missing:
         st.warning("Please fill in all fields: " + ", ".join(missing))
+    elif errors:
+        st.error("Please correct these values:\n\n" + "\n".join(f"- {e}" for e in errors))
     else:
+        for k in WHOLE:
+            raw[k] = int(raw[k])
         X = make_features(raw, bundle["columns"], bundle["scale_cols"], bundle["scaler"])
         pred = float(bundle["model"].predict(X)[0])
 
@@ -97,7 +120,7 @@ if st.button("Predict", type="primary"):
             st.write(f"This is **below the plan** of {targeted:.2f} by {-gap:.2f}. The manager may want to act early.")
 
         outside = [
-            f"{k} = {raw[k]} (dataset {lo}–{hi})"
+            f"{k} = {raw[k]:g} (dataset {lo}–{hi})"
             for k, (lo, hi) in RANGES.items()
             if not (k == "wip" and department == "finishing") and not lo <= raw[k] <= hi
         ]
