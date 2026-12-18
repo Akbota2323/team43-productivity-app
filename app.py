@@ -13,6 +13,18 @@ def load_bundle():
 
 bundle = load_bundle()
 
+RANGES = {
+    "targeted_productivity": (0.07, 0.80),
+    "no_of_workers": (2, 89),
+    "smv": (2.9, 54.56),
+    "over_time": (0, 25920),
+    "incentive": (0, 3600),
+    "wip": (7, 23122),
+    "no_of_style_change": (0, 2),
+    "idle_time": (0, 300),
+    "idle_men": (0, 45),
+}
+
 st.title("Garment Team Productivity Predictor")
 st.write(
     "Predicts the actual productivity of one garment-factory team on one working day "
@@ -22,11 +34,13 @@ st.write(
 )
 
 
-def num(container, label, lo, hi, step, fmt=None, **kw):
-    return container.number_input(
-        label, min_value=lo, max_value=hi, value=None, step=step, format=fmt,
-        placeholder=f"[{lo}, {hi}]", **kw,
-    )
+def hint(key):
+    lo, hi = RANGES[key]
+    return f"dataset range [{lo}, {hi}]"
+
+
+def count(container, label, key, lo=0, **kw):
+    return container.number_input(label, min_value=lo, value=None, step=1, placeholder=hint(key), **kw)
 
 
 st.subheader("Team and day")
@@ -38,20 +52,26 @@ quarter = c2.selectbox("Week of the month (quarter)", [1, 2, 3, 4, 5], index=Non
 
 st.subheader("Plan and workload")
 c3, c4 = st.columns(2)
-targeted = num(c3, "Targeted productivity (plan)", 0.07, 0.80, 0.05, "%.2f")
-no_of_workers = num(c4, "Number of workers", 2, 89, 1)
-smv = num(c3, "SMV (standard minutes per item)", 2.9, 54.56, 0.5, "%.2f")
-over_time = num(c4, "Overtime (minutes, whole team)", 0, 25920, 60)
-incentive = num(c3, "Incentive (BDT)", 0, 3600, 5)
-wip = num(
-    c4, "Work in progress (unfinished items)", 7, 23122, 50,
+targeted = c3.number_input(
+    "Targeted productivity (plan, 0–1)", min_value=0.0, max_value=1.0, value=None, step=0.05,
+    format="%.2f", placeholder=hint("targeted_productivity"),
+)
+no_of_workers = count(c4, "Number of workers", "no_of_workers", lo=1)
+smv = c3.number_input(
+    "SMV (standard minutes per item)", min_value=0.0, value=None, step=0.5, format="%.2f",
+    placeholder=hint("smv"),
+)
+over_time = count(c4, "Overtime (minutes, whole team)", "over_time")
+incentive = count(c3, "Incentive (BDT)", "incentive")
+wip = count(
+    c4, "Work in progress (unfinished items)", "wip",
     disabled=(department == "finishing"),
     help="Finishing has no work in progress, so it is set to 0 for finishing.",
 )
 c5, c6, c7 = st.columns(3)
-no_of_style_change = c5.selectbox("Style changes", [0, 1, 2], index=None, placeholder="[0, 2]")
-idle_time = num(c6, "Idle time (min)", 0, 300, 1)
-idle_men = num(c7, "Idle workers", 0, 45, 1)
+no_of_style_change = count(c5, "Style changes", "no_of_style_change")
+idle_time = count(c6, "Idle time (min)", "idle_time")
+idle_men = count(c7, "Idle workers", "idle_men")
 
 if st.button("Predict", type="primary"):
     raw = {
@@ -75,6 +95,18 @@ if st.button("Predict", type="primary"):
             st.write(f"This is **above the plan** of {targeted:.2f} by {gap:.2f}.")
         else:
             st.write(f"This is **below the plan** of {targeted:.2f} by {-gap:.2f}. The manager may want to act early.")
+
+        outside = [
+            f"{k} = {raw[k]} (dataset {lo}–{hi})"
+            for k, (lo, hi) in RANGES.items()
+            if not (k == "wip" and department == "finishing") and not lo <= raw[k] <= hi
+        ]
+        if outside:
+            st.info(
+                "Some values are outside the range seen in training: " + "; ".join(outside) + ". "
+                "A decision tree cannot extrapolate, so it treats them like the nearest values it has seen; "
+                "the prediction is less reliable."
+            )
         if department == "finishing":
             st.caption("Note: our error analysis showed predictions for finishing are less reliable (RMSE 0.18 vs 0.08 for sewing).")
 
